@@ -1,0 +1,15 @@
+[workspace]
+authors = ["Adam Kruger <adam@revelry-inc.com>", "Light of Baldr LLC"]
+channels = ["https://conda.modular.com/max-nightly", "conda-forge"]
+name = "mojo-stack-demo"
+description = "v2 of the mojo-stack demo site, rebuilt on the baldr Mojo bundle."
+platforms = ["linux-aarch64", "linux-64"]
+version = "0.2.0"
+
+[tasks]
+build = "mojo build main.mojo -I /home/adam/Projects/mojo-bundle/src -o build/demo"
+run   = { depends-on = ["build"], cmd = "build/demo" }
+
+[dependencies]
+mojo = ">=1.0.0b1"
+max  = ">=26.2"

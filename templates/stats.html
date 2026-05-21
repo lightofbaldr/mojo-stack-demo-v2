@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stats · {{ brand }}</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="/">
+    <svg class="flame" viewBox="0 0 32 32" aria-hidden="true">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%"  stop-color="#FF7A1A"/>
+          <stop offset="55%" stop-color="#FF3B7C"/>
+          <stop offset="100%" stop-color="#A656FF"/>
+        </linearGradient>
+      </defs>
+      <path fill="url(#g)" d="M16 2c0 6-7 7-7 14a7 7 0 0 0 14 0c0-3-2-5-3-7 0 3-2 4-2 7a3 3 0 1 1-6 0c0-5 6-7 4-14z"/>
+    </svg>
+    <span class="brand-text">{{ brand }} <em>{{ brand_subtitle }}</em></span>
+  </a>
+  <nav class="nav-links">
+    <a href="/">Stack</a>
+    <a href="/chat">Chat Demo</a>
+    <a class="active" href="/stats">Stats</a>
+    <a href="/security">Security</a>
+    <a href="/about">About</a>
+  </nav>
+</header>
+
+<main>
+  <section class="page-head">
+    <h1>Live backend stats</h1>
+    <p class="lead">Polling <code>/api/stats</code> every 500 ms, which is
+       <code>mojo-stack-demo</code> → <code>mojo-gpuq</code> over TCP →
+       <code>STATS</code> command → JSON encoded back. The numbers below
+       are real; everything in <code>queue_count</code>, <code>kv_count</code>,
+       and <code>tail</code> reflects bytes physically on the
+       <code>NVIDIA GB10</code> GPU.</p>
+  </section>
+
+  <section class="stats-grid">
+    <div class="stat-card">
+      <div class="stat-label">GPU CAPACITY (bytes)</div>
+      <div class="stat-value mono" id="s-capacity">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">TAIL OFFSET</div>
+      <div class="stat-value mono" id="s-tail">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">QUEUE COUNT</div>
+      <div class="stat-value mono" id="s-queue-count">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">QUEUE BYTES IN FLIGHT</div>
+      <div class="stat-value mono" id="s-queue-bytes">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">KV ENTRIES</div>
+      <div class="stat-value mono" id="s-kv-count">—</div>
+    </div>
+    <div class="stat-card highlight">
+      <div class="stat-label">DERIVED · OPS / SEC (last 5 s)</div>
+      <div class="stat-value mono" id="s-ops">—</div>
+    </div>
+  </section>
+
+  <section class="bench-card">
+    <h2>Bandwidth benchmark — single-shot H2D + D2H on the GB10</h2>
+    <p>One large <code>cuMemcpyHtoD_v2</code> then one large
+       <code>cuMemcpyDtoH_v2</code>, timed by the gpuq-server. Same CUDA
+       Driver API call that <code>mojo-multimatch</code> uses on the
+       /security page — this is the bandwidth-bound regime of the
+       same hardware. Pick the transfer size and click.</p>
+    <div class="bench-row">
+      <label>transfer size (MiB)
+        <input class="input mono" id="bw-mb" type="number" value="100" min="1" max="900">
+      </label>
+      <button class="btn btn-primary" id="bw-go">Run bandwidth bench</button>
+      <span class="meta" id="bw-status">idle</span>
+    </div>
+    <div class="stats-grid sec-result" id="bw-result" style="display:none;margin-top:24px">
+      <div class="stat-card">
+        <div class="stat-label">SIZE TRANSFERRED</div>
+        <div class="stat-value mono" id="bw-size">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">H2D TIME</div>
+        <div class="stat-value mono" id="bw-h2d-ms">—</div>
+      </div>
+      <div class="stat-card highlight">
+        <div class="stat-label">H2D THROUGHPUT</div>
+        <div class="stat-value mono" id="bw-h2d-gbps">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">D2H TIME</div>
+        <div class="stat-value mono" id="bw-d2h-ms">—</div>
+      </div>
+      <div class="stat-card highlight">
+        <div class="stat-label">D2H THROUGHPUT</div>
+        <div class="stat-value mono" id="bw-d2h-gbps">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">ROUND-TRIP TIME</div>
+        <div class="stat-value mono" id="bw-rt-ms">—</div>
+      </div>
+    </div>
+    <pre class="bench-out mono" id="bw-log" style="margin-top:16px">ready.</pre>
+  </section>
+
+  <!-- "Push-through benchmark — many small ops" hidden from the UI on
+       2026-05-18. Code path stays (server endpoint + JS handler are
+       intact); it produced misleading numbers because v0.0.1 is
+       connection-per-command and the workload was latency-bound. The
+       bandwidth bench above is the headline. Restore by adding back
+       the section markup; the JS will pick it up. -->
+  <div style="display:none">
+    <input id="bench-n" type="hidden" value="200">
+    <input id="bench-c" type="hidden" value="8">
+    <button id="bench-go" type="button"></button>
+    <pre id="bench-out"></pre>
+  </div>
+</main>
+
+<footer><p>Light of Baldr LLC · Apache-2.0 across the stack</p></footer>
+
+<script src="/static/js/stats.js"></script>
+</body>
+</html>

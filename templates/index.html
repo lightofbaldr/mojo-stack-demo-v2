@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ brand }} · {{ brand_subtitle }}</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="/">
+    <svg class="flame" viewBox="0 0 32 32" aria-hidden="true">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%"  stop-color="#FF7A1A"/>
+          <stop offset="55%" stop-color="#FF3B7C"/>
+          <stop offset="100%" stop-color="#A656FF"/>
+        </linearGradient>
+      </defs>
+      <path fill="url(#g)" d="M16 2c0 6-7 7-7 14a7 7 0 0 0 14 0c0-3-2-5-3-7 0 3-2 4-2 7a3 3 0 1 1-6 0c0-5 6-7 4-14z"/>
+    </svg>
+    <span class="brand-text">{{ brand }} <em>{{ brand_subtitle }}</em></span>
+  </a>
+  <nav class="nav-links">
+    <a href="/">Stack</a>
+    <a href="/chat">Chat Demo</a>
+    <a href="/stats">Stats</a>
+    <a href="/security">Security</a>
+    <a href="/about">About</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="hero-glow"></div>
+    <h1 class="hero-title">The <span class="grad">Mojo Web Stack</span></h1>
+    <p class="hero-sub">Six pure-Mojo OSS projects. One binary. Running on a DGX Spark.</p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="/chat">See the chat demo →</a>
+      <a class="btn btn-ghost"   href="/about">Read the specs</a>
+    </div>
+    <p class="meta">powered by <code>{{ powered_by }}</code> · v{{ version }}</p>
+  </section>
+
+  <section class="stats-strip">
+    <div class="stat"><div class="num">6</div><div class="lbl">PROJECTS</div></div>
+    <div class="stat"><div class="num">20k+</div><div class="lbl">OPS / SEC</div></div>
+    <div class="stat"><div class="num">1</div><div class="lbl">BINARY</div></div>
+    <div class="stat"><div class="num">0</div><div class="lbl">PYTHON RUNTIME</div></div>
+  </section>
+
+  <section class="grid">
+    {% for item in stack %}
+    <article class="card">
+      <div class="glyph">{{ item.glyph|safe }}</div>
+      <h3 class="card-title">{{ item.title }}</h3>
+      <p class="card-blurb">{{ item.blurb }}</p>
+      <div class="card-foot">{{ item.slug }}</div>
+    </article>
+    {% endfor %}
+  </section>
+
+  <section class="callout">
+    <h2>Try the two-client chat</h2>
+    <p>Two browser panes. Every message round-trips through <code>mojo-gpuq</code>,
+       a Redis-shaped queue with the data resident in GPU memory on this Spark.
+       The server you're reading is built on <code>mojo-http</code> and
+       <code>mojo-template</code>. The JSON below is emitted by
+       <code>mojo-json</code>. <em>All six pieces, one binary.</em></p>
+    <a class="btn btn-primary" href="/chat">Open the chat →</a>
+  </section>
+</main>
+
+<footer>
+  <p>Light of Baldr LLC · Apache-2.0 across the stack · Built on Mojo {{ version }}</p>
+</footer>
+
+</body>
+</html>

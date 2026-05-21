@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat Demo · {{ brand }}</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="/">
+    <svg class="flame" viewBox="0 0 32 32" aria-hidden="true">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%"  stop-color="#FF7A1A"/>
+          <stop offset="55%" stop-color="#FF3B7C"/>
+          <stop offset="100%" stop-color="#A656FF"/>
+        </linearGradient>
+      </defs>
+      <path fill="url(#g)" d="M16 2c0 6-7 7-7 14a7 7 0 0 0 14 0c0-3-2-5-3-7 0 3-2 4-2 7a3 3 0 1 1-6 0c0-5 6-7 4-14z"/>
+    </svg>
+    <span class="brand-text">{{ brand }} <em>{{ brand_subtitle }}</em></span>
+  </a>
+  <nav class="nav-links">
+    <a href="/">Stack</a>
+    <a class="active" href="/chat">Chat Demo</a>
+    <a href="/stats">Stats</a>
+    <a href="/security">Security</a>
+    <a href="/about">About</a>
+  </nav>
+</header>
+
+<main>
+  <section class="page-head">
+    <h1>Two-client chat through GPU memory</h1>
+    <p class="lead">
+      Type below as Client A and Client B. Every message becomes a
+      <code>TPUSH</code> against <code>mojo-gpuq</code>, which stores
+      its payloads in a <code>DeviceBuffer[UInt8]</code> on the local
+      GPU. The other pane polls <code>/api/chat/messages</code> every
+      500 ms and re-renders. The chat survives a page refresh because
+      the queue lives in HBM, not in this server's process memory.
+    </p>
+  </section>
+
+  <section class="chat-grid">
+    <div class="pane">
+      <div class="pane-head">
+        <span class="dot dot-a"></span>
+        <span class="pane-name">Client A</span>
+        <span class="pane-meta">posts as <code>alice</code></span>
+      </div>
+      <div class="messages" id="msgs-a"></div>
+      <form class="composer" data-sender="alice" autocomplete="off">
+        <input class="input" name="body" placeholder="Send as Alice…" maxlength="280">
+        <button class="btn btn-primary" type="submit">send</button>
+      </form>
+    </div>
+
+    <div class="pane">
+      <div class="pane-head">
+        <span class="dot dot-b"></span>
+        <span class="pane-name">Client B</span>
+        <span class="pane-meta">posts as <code>bob</code></span>
+      </div>
+      <div class="messages" id="msgs-b"></div>
+      <form class="composer" data-sender="bob" autocomplete="off">
+        <input class="input" name="body" placeholder="Send as Bob…" maxlength="280">
+        <button class="btn btn-primary" type="submit">send</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="under-the-hood">
+    <h2>What's actually happening</h2>
+    <ol>
+      <li><code>POST /api/chat/send</code> on this server — parsed by the
+          embedded <code>mojo-http</code> request parser.</li>
+      <li>Server opens a TCP connection to <code>mojo-gpuq</code> on
+          <code>:6379</code> and issues <code>TPUSH N\r\n&lt;payload&gt;</code>.</li>
+      <li>gpuq-server calls <code>cuMemcpyHtoD_v2(dev_ptr + tail, host_buf, N)</code>
+          to write the bytes into the device buffer on the GB10.</li>
+      <li>JSON acknowledgement comes back, emitted by <code>mojo-json</code>.</li>
+      <li>Every 500 ms, each pane <code>GET</code>s <code>/api/chat/messages</code>;
+          the server calls <code>TASKS</code> against gpuq and JSON-encodes the
+          list. The client merges with its own local sent-message log.</li>
+    </ol>
+    <p class="meta">Everything you see here is one Mojo binary calling another
+       Mojo binary, with the chat history physically resident in GPU memory.</p>
+  </section>
+</main>
+
+<footer><p>Light of Baldr LLC · Apache-2.0 across the stack</p></footer>
+
+<script src="/static/js/chat.js"></script>
+</body>
+</html>

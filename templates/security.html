@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security demo · {{ brand }}</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="/">
+    <svg class="flame" viewBox="0 0 32 32" aria-hidden="true">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%"  stop-color="#FF7A1A"/>
+          <stop offset="55%" stop-color="#FF3B7C"/>
+          <stop offset="100%" stop-color="#A656FF"/>
+        </linearGradient>
+      </defs>
+      <path fill="url(#g)" d="M16 2c0 6-7 7-7 14a7 7 0 0 0 14 0c0-3-2-5-3-7 0 3-2 4-2 7a3 3 0 1 1-6 0c0-5 6-7 4-14z"/>
+    </svg>
+    <span class="brand-text">{{ brand }} <em>{{ brand_subtitle }}</em></span>
+  </a>
+  <nav class="nav-links">
+    <a href="/">Stack</a>
+    <a href="/chat">Chat Demo</a>
+    <a href="/stats">Stats</a>
+    <a class="active" href="/security">Security</a>
+    <a href="/about">About</a>
+  </nav>
+</header>
+
+<main>
+  <section class="page-head">
+    <h1>Scanning the malware signature corpus, <span class="grad">at HBM speed</span></h1>
+    <p class="lead">
+      Each scan runs <strong>80 known-malware-signature patterns</strong>
+      (literal strings drawn from the public <code>Yara-Rules/rules</code>
+      corpus) against a <strong>~93 MB</strong> system binary on the same
+      GB10 GPU that's hosting this site. The kernel is
+      <code>mojo-multimatch</code>, a pure-Mojo Aho-Corasick automaton with
+      a scalar fallback for ground-truth comparison. Bit-equal to
+      <code>libyara</code> 4.5.0 on both backends.
+    </p>
+    <p class="meta">
+      Click <strong>Run scan</strong>. The site shells out to
+      <code>mojo-multimatch-bench --reps=3</code> on a warm CUDA context.
+      No real malware, no executable payloads — every pattern is a literal
+      marker string, the corpus is a system shared library, the result
+      is a count.
+    </p>
+  </section>
+
+  <section class="bench-card">
+    <div class="bench-row">
+      <button class="btn btn-primary" id="sec-go">Run scan</button>
+      <span class="meta" id="sec-status">idle</span>
+    </div>
+
+    <div class="stats-grid sec-result" id="sec-result" style="display:none">
+      <div class="stat-card">
+        <div class="stat-label">PATTERNS SCANNED</div>
+        <div class="stat-value mono" id="sec-patterns">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">TARGET BYTES</div>
+        <div class="stat-value mono" id="sec-bytes">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">MATCHES FOUND</div>
+        <div class="stat-value mono" id="sec-matches">—</div>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-label">SCALAR PER-SCAN</div>
+        <div class="stat-value mono" id="sec-scalar-ms">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">GPU ONE-SHOT PER-SCAN</div>
+        <div class="stat-value mono" id="sec-gpu-os-ms">—</div>
+      </div>
+      <div class="stat-card highlight">
+        <div class="stat-label">GPU SPEEDUP vs SCALAR</div>
+        <div class="stat-value mono" id="sec-speedup">—</div>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-label">SCALAR THROUGHPUT</div>
+        <div class="stat-value mono" id="sec-scalar-mbps">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">GPU ONE-SHOT THROUGHPUT</div>
+        <div class="stat-value mono" id="sec-gpu-os-mbps">—</div>
+      </div>
+      <div class="stat-card highlight">
+        <div class="stat-label">GPU PERSISTENT THROUGHPUT</div>
+        <div class="stat-value mono" id="sec-gpu-pr-mbps">—</div>
+      </div>
+    </div>
+
+    <pre class="bench-out mono" id="sec-log">ready.</pre>
+  </section>
+
+  <section class="under-the-hood">
+    <h2>What's actually happening</h2>
+    <ol>
+      <li><code>POST /api/security/scan</code> — handled by this site's
+          <code>mojo-http</code>-vintage parser.</li>
+      <li>Server calls <code>bash run_security_scan.sh</code> which
+          shells out to <code>mojo-multimatch</code> (count) and
+          <code>mojo-multimatch-bench</code> (timing, <code>--reps=3</code>,
+          warm CUDA context).</li>
+      <li><code>mojo-multimatch</code> builds an Aho-Corasick automaton
+          from 80 patterns on the CPU, uploads the goto/fail tables to
+          GPU memory, then launches a kernel that scans the ~93 MB
+          target stream <em>in parallel</em> across thread blocks.</li>
+      <li>Match positions land in a device-side hit buffer; a
+          downstream pass counts them. GPU memcpy back to host, total
+          count goes into the JSON response.</li>
+      <li>This page reads the JSON, fills in every stat above.</li>
+    </ol>
+    <p class="meta">
+      Independently measured numbers independently on the same GB10:
+      <strong>~47× to ~53× speedup</strong>, GPU throughput
+      <strong>11–13 GB/s</strong>. Both backends bit-equal to the C
+      <code>libyara</code> reference (4.5.0) across 30 real-world rules
+      × 5 system binaries. The point of putting this page on the demo
+      site is that it runs on the same GB10 the rest of the site does;
+      one binary, one GPU, two workloads.
+    </p>
+  </section>
+
+
+</main>
+
+<footer><p>Light of Baldr LLC · Apache-2.0 across the stack</p></footer>
+
+<script src="/static/js/security.js"></script>
+</body>
+</html>

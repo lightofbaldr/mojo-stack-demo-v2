@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About · {{ brand }}</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="/">
+    <svg class="flame" viewBox="0 0 32 32" aria-hidden="true">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%"  stop-color="#FF7A1A"/>
+          <stop offset="55%" stop-color="#FF3B7C"/>
+          <stop offset="100%" stop-color="#A656FF"/>
+        </linearGradient>
+      </defs>
+      <path fill="url(#g)" d="M16 2c0 6-7 7-7 14a7 7 0 0 0 14 0c0-3-2-5-3-7 0 3-2 4-2 7a3 3 0 1 1-6 0c0-5 6-7 4-14z"/>
+    </svg>
+    <span class="brand-text">{{ brand }} <em>{{ brand_subtitle }}</em></span>
+  </a>
+  <nav class="nav-links">
+    <a href="/">Stack</a>
+    <a href="/chat">Chat Demo</a>
+    <a href="/stats">Stats</a>
+    <a href="/security">Security</a>
+    <a class="active" href="/about">About</a>
+  </nav>
+</header>
+
+<main>
+  <section class="page-head">
+    <h1>About this stack</h1>
+    <p class="lead">A small fleet of pure-Mojo OSS projects from Light of
+       Baldr LLC, built to show that the Mojo language is ready to host
+       real systems software end-to-end — not just ML kernels. This site
+       is the integration test.</p>
+  </section>
+
+  <section class="about-grid">
+    {% for item in stack %}
+    <article class="about-card">
+      <div class="glyph-lg">{{ item.glyph|safe }}</div>
+      <h3>{{ item.title }}</h3>
+      <p>{{ item.blurb }}</p>
+      <div class="card-foot">{{ item.slug }}</div>
+    </article>
+    {% endfor %}
+  </section>
+
+  <section class="philosophy">
+    <h2>Design notes that drove the stack</h2>
+    <ul>
+      <li><strong>One binary per shipped artifact.</strong> Every project compiles
+          to a single Mojo binary or shared library. No runtime dependency
+          on Python, Node, or Go.</li>
+      <li><strong>Mojo 1.0, not pre-1.0.</strong> Every project is on the
+          May 2026 stable beta. We collected the syntax churn from
+          0.26 → 1.0 in a shared memory file as we went.</li>
+      <li><strong>Different shape per project.</strong> Server, CLI, library
+          interposer, parser/emitter, GPU-resident store, template engine.
+          Six different ways Mojo can be the answer.</li>
+      <li><strong>General-purpose by construction.</strong> Every project
+          here is plain infrastructure or classical tooling, released
+          under Apache-2.0 — none of it implements or describes any
+          separately-maintained proprietary technology.</li>
+      <li><strong>One running site as the proof.</strong> An "artifact list"
+          tells you a project exists. An end-to-end demo shows it works.
+          This page is that demo.</li>
+    </ul>
+  </section>
+
+  <section class="meta-card">
+    <h3>What you're looking at right now</h3>
+    <p>
+      The HTML on this page was rendered by <code>mojo-template</code> from
+      <code>templates/about.html</code>. Auto-HTML-escape is on:
+      <code>{{ "<script>alert('hi')</script>"|escape }}</code>. The
+      navigation graphic at the top is an inline SVG with a Mojo-style
+      gradient flame. The CSS came from a <code>mojo-serve</code>-shaped
+      static-file handler. The chat demo runs against a separate
+      Mojo binary — <code>gpuq-server</code> — over TCP on port 6379.
+    </p>
+    <p class="meta">{{ powered_by }} · v{{ version }}</p>
+  </section>
+</main>
+
+<footer><p>Light of Baldr LLC · Apache-2.0 across the stack</p></footer>
+
+</body>
+</html>
