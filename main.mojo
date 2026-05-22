@@ -1,7 +1,7 @@
 """mojo-stack-demo v2 — rebuilt on the baldr bundle.
 
-Same pages and JSON APIs as the original mojo-stack-demo (the site
-the original site), but the server, routing, middleware,
+Same pages and JSON APIs as the original mojo-stack-demo, but the
+server, routing, middleware,
 templates, queue, and JSON layers all come from `baldr`. The
 NotesApp/HelloApp/ScanApp/ChatApp patterns from baldr's bundled
 examples collapse into a single `DemoApp` here.
@@ -65,6 +65,14 @@ def _json_escape(s: String) -> String:
         elif c < 32:   out += "?"
         else:          out += chr(c)
     return out^
+
+
+# Quote an operator-supplied path for safe interpolation into a /bin/bash
+# command line. Single-quote everything; any embedded single-quote becomes
+# `'\''` (close, escape, reopen). No behaviour change for sane paths;
+# closes the seam if a request-routed path ever lands at this call site.
+def sh_quote(s: String) -> String:
+    return String("'") + s.replace(String("'"), String("'\\''")) + String("'")
 
 
 # ── State carried across requests ──────────────────────────────────────────
@@ -237,10 +245,22 @@ struct DemoApp(DispatchHandler, Movable):
         var target = env_str(
             String("MULTIMATCH_TARGET"),
             String("/usr/lib/aarch64-linux-gnu/libwebkitgtk-6.0.so.4.13.7"))
+
+        # Per-request unique output paths so two concurrent scans (the 5/s
+        # arrival-rate limiter caps frequency but not concurrency) don't
+        # collide on a shared /tmp filename and pick up each other's bytes.
+        # perf_counter_ns() is monotonic; collisions need same-ns timing
+        # on the same thread, which is impossible by definition.
+        var uniq = String(perf_counter_ns())
+        var json_path = String("/tmp/mojo-stack-demo-scan-") + uniq + String(".json")
+        var err_path  = String("/tmp/mojo-stack-demo-scan-") + uniq + String(".err")
+
+        # Single-quote operator-supplied paths so shell metacharacters in a
+        # future request-routed path can't escape the command line.
         var cmd = String("bash scripts/run_security_scan.sh ") \
-            + patterns + " " + target \
-            + " > /tmp/mojo-stack-demo-scan.json" \
-            + " 2> /tmp/mojo-stack-demo-scan.err" \
+            + sh_quote(patterns) + " " + sh_quote(target) \
+            + " > " + json_path \
+            + " 2> " + err_path \
             + chr(0)
         var cb = cmd.as_bytes()
         var cl = List[UInt8](capacity=len(cb))
@@ -252,12 +272,11 @@ struct DemoApp(DispatchHandler, Movable):
             var err = JsonValue.from_object()
             err.set(String("ok"), JsonValue.from_bool(False))
             err.set(String("error"), JsonValue.from_string(String(
-                "scan script failed; check /tmp/mojo-stack-demo-scan.err")))
+                "scan script failed; check ") + err_path))
             return Response.json(err^, 502)
 
-        # The script wrote its JSON to /tmp/mojo-stack-demo-scan.json;
-        # pipe it through unchanged.
-        var p = Path("/tmp/mojo-stack-demo-scan.json")
+        # The script wrote its JSON to json_path; pipe it through unchanged.
+        var p = Path(json_path)
         if not p.exists():
             var err = JsonValue.from_object()
             err.set(String("ok"), JsonValue.from_bool(False))
@@ -266,6 +285,20 @@ struct DemoApp(DispatchHandler, Movable):
             return Response.json(err^, 502)
 
         var body_bytes = p.read_bytes()
+
+        # Best-effort cleanup of the per-request temp files. Failures here
+        # are non-fatal — /tmp gets reaped on reboot regardless.
+        var jp_bytes = (json_path + chr(0)).as_bytes()
+        var jp_buf = List[UInt8](capacity=len(jp_bytes))
+        for i in range(len(jp_bytes)):
+            jp_buf.append(jp_bytes[i])
+        _ = external_call["unlink", c_int](jp_buf.unsafe_ptr().bitcast[Int8]())
+        var ep_bytes = (err_path + chr(0)).as_bytes()
+        var ep_buf = List[UInt8](capacity=len(ep_bytes))
+        for i in range(len(ep_bytes)):
+            ep_buf.append(ep_bytes[i])
+        _ = external_call["unlink", c_int](ep_buf.unsafe_ptr().bitcast[Int8]())
+
         var resp = Response.text(String(unsafe_from_utf8=body_bytes[:]), 200)
         return resp.with_header(
             String("Content-Type"),

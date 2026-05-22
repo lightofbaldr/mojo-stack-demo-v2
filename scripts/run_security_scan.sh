@@ -5,7 +5,11 @@
 # Args: <patterns-file> <target-file>
 # Output: JSON on stdout, errors on stderr, exit non-zero on failure.
 
-set -eu
+# pipefail: if any grep|sed|head step in the post-process pipelines drops
+# (e.g. mojo-multimatch's output format drifts), the whole pipeline exits
+# non-zero instead of silently emitting zeros that the handler treats as
+# a "successful but all-zero" scan.
+set -euo pipefail
 
 PATTERNS="$1"
 TARGET="$2"
