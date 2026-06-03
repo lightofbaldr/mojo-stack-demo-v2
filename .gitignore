@@ -1,3 +1,10 @@
 .env
 build/
 .pixi/
+
+# EnterpriseRAG corpus bundle artifacts (data, not source)
+enterpriserag_v1.tq
+enterpriserag_v1.bin
+enterpriserag_v1_doc_ids.txt
+enterpriserag_v1_text_offsets.bin
+enterpriserag_v1_texts.blob

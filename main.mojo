@@ -39,6 +39,8 @@ from baldr.request import Request
 from baldr.response import Response
 from baldr.template import Value
 from baldr.templates import Templates
+from mimir import MimirIndex, MimirCorpus
+from std.pathlib import Path
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -96,6 +98,9 @@ struct DemoApp(DispatchHandler, Movable):
     var templates: Templates
     var store: Queue
     var limiter: RateLimit
+    var mimir: MimirIndex
+    var corpus: MimirCorpus
+    var corpus_loaded: Bool
 
     # ── Page rendering ────────────────────────────────────────────────────
     def render_page(mut self, name: String) raises -> Response:
@@ -112,6 +117,11 @@ struct DemoApp(DispatchHandler, Movable):
         v.set(String("ok"), JsonValue.from_bool(True))
         v.set(String("service"), JsonValue.from_string(String("mojo-stack-demo-v2")))
         v.set(String("backend"), JsonValue.from_string(self.store.backend_name()))
+        var bl = List[JsonValue]()
+        bl.append(JsonValue.from_string(String("mimir_top100k")))
+        if self.corpus_loaded:
+            bl.append(JsonValue.from_string(String("enterpriserag_v1")))
+        v.set(String("bundles"), JsonValue.from_array(bl^))
         return Response.json(v^, 200)
 
     # ── /api/chat/send ────────────────────────────────────────────────────
@@ -304,6 +314,220 @@ struct DemoApp(DispatchHandler, Movable):
             String("Content-Type"),
             String("application/json; charset=utf-8"))
 
+    def handle_mimir_search(self, req: Request) raises -> Response:
+        var q = String()
+        var parts = req.query.split(String("&"))
+        for i in range(len(parts)):
+            if parts[i].startswith(String("q=")):
+                q = String(unsafe_from_utf8=parts[i].as_bytes()[2:])
+        var res = JsonValue.from_object()
+        var arr = JsonValue.from_array(List[JsonValue]())
+        if q.byte_length() > 0 and self.mimir.contains(q):
+            var idx = List[Int]()
+            var sc = List[Float32]()
+            self.mimir.search(q, 8, idx, sc)
+            for j in range(len(idx)):
+                var o = JsonValue.from_object()
+                o.set(String("word"), JsonValue.from_string(self.mimir.words[idx[j]]))
+                o.set(String("score"), JsonValue.from_string(String(sc[j])))
+                arr.array_push(o^)
+        res.set(String("query"), JsonValue.from_string(q))
+        res.set(String("results"), arr^)
+        return Response.json(res^, 200)
+
+    # ── /api/mimir/v1/vec_search ───────────────────────────────────────────────
+    def handle_mimir_vec_search(self, req: Request) raises -> Response:
+        if req.body.byte_length() > 512 * 1024:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("body > 512 KiB")))
+            return Response.json(err^, 413)
+        if not self.corpus_loaded:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("enterpriserag_v1 corpus not loaded")))
+            return Response.json(err^, 503)
+        var body = JsonValue.from_object()
+        try:
+            body = req.json()
+        except:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("malformed JSON body")))
+            return Response.json(err^, 400)
+        if not body.is_object():
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("expected JSON object")))
+            return Response.json(err^, 400)
+        if not body.has(String("embedding")):
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("missing field 'embedding'")))
+            return Response.json(err^, 400)
+        var emb = body.get(String("embedding"))
+        if not emb.is_array():
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("'embedding' must be an array")))
+            return Response.json(err^, 400)
+        var d = self.corpus.d()
+        if emb.array_len() != d:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(
+                String("'embedding' length ") + String(emb.array_len())
+                + String(" != corpus dim ") + String(d)))
+            return Response.json(err^, 400)
+        var top_k = 10
+        if body.has(String("top_k")):
+            var tk = body.get(String("top_k"))
+            if not tk.is_number():
+                var err = JsonValue.from_object()
+                err.set(String("ok"), JsonValue.from_bool(False))
+                err.set(String("error"), JsonValue.from_string(String("'top_k' must be a number")))
+                return Response.json(err^, 400)
+            top_k = Int(tk.number_val)
+        if top_k <= 0 or top_k > 100:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("top_k out of range (1..100)")))
+            return Response.json(err^, 400)
+        var with_snippet = False
+        if body.has(String("with_snippet")):
+            var ws = body.get(String("with_snippet"))
+            if not ws.is_bool():
+                var err = JsonValue.from_object()
+                err.set(String("ok"), JsonValue.from_bool(False))
+                err.set(String("error"), JsonValue.from_string(String("'with_snippet' must be a bool")))
+                return Response.json(err^, 400)
+            with_snippet = ws.bool_val
+        var q_buf = List[Float32](capacity=d)
+        for i in range(d):
+            var ei = emb.array_at(i)
+            if not ei.is_number():
+                var err = JsonValue.from_object()
+                err.set(String("ok"), JsonValue.from_bool(False))
+                err.set(String("error"), JsonValue.from_string(
+                    String("'embedding[") + String(i) + String("]' must be a number")))
+                return Response.json(err^, 400)
+            q_buf.append(Float32(ei.number_val))
+        var out_idx = List[Int]()
+        var out_score = List[Float32]()
+        self.corpus.search_by_vector(q_buf.unsafe_ptr(), top_k, out_idx, out_score)
+        var res = JsonValue.from_object()
+        var hits_list = List[JsonValue]()
+        for j in range(len(out_idx)):
+            var row = out_idx[j]
+            var o = JsonValue.from_object()
+            o.set(String("doc_id"), JsonValue.from_string(self.corpus.doc_id_at(row)))
+            o.set(String("score"), JsonValue.from_number(Float64(out_score[j])))
+            if with_snippet:
+                o.set(String("snippet"), JsonValue.from_string(self.corpus.text_at(row, 240)))
+            hits_list.append(o^)
+        res.set(String("hits"), JsonValue.from_array(hits_list^))
+        return Response.json(res^, 200)
+
+    # ── /api/mimir/v1/recall_bulk ──────────────────────────────────────────────
+    def handle_mimir_recall_bulk(self, req: Request) raises -> Response:
+        if req.body.byte_length() > 1024 * 1024:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("body > 1 MiB")))
+            return Response.json(err^, 413)
+        if not self.corpus_loaded:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("enterpriserag_v1 corpus not loaded")))
+            return Response.json(err^, 503)
+        var body = JsonValue.from_object()
+        try:
+            body = req.json()
+        except:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("malformed JSON body")))
+            return Response.json(err^, 400)
+        if not body.is_object():
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("expected JSON object")))
+            return Response.json(err^, 400)
+        if not body.has(String("doc_ids")):
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("missing field 'doc_ids'")))
+            return Response.json(err^, 400)
+        var ids_arr = body.get(String("doc_ids"))
+        if not ids_arr.is_array():
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("'doc_ids' must be an array")))
+            return Response.json(err^, 400)
+        var n_ids = ids_arr.array_len()
+        if n_ids == 0:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("'doc_ids' must be non-empty")))
+            return Response.json(err^, 400)
+        if n_ids > 5000:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("'doc_ids' length > 5000")))
+            return Response.json(err^, 400)
+        var max_chars = 16000
+        if body.has(String("max_chars")):
+            var mc = body.get(String("max_chars"))
+            if not mc.is_number():
+                var err = JsonValue.from_object()
+                err.set(String("ok"), JsonValue.from_bool(False))
+                err.set(String("error"), JsonValue.from_string(String("'max_chars' must be a number")))
+                return Response.json(err^, 400)
+            max_chars = Int(mc.number_val)
+            if max_chars <= 0:
+                max_chars = 16000
+        if max_chars > 65536:
+            max_chars = 65536
+        var ids = List[String]()
+        for i in range(n_ids):
+            var s = ids_arr.array_at(i)
+            if not s.is_string():
+                var err = JsonValue.from_object()
+                err.set(String("ok"), JsonValue.from_bool(False))
+                err.set(String("error"), JsonValue.from_string(String("'doc_ids' entries must be strings")))
+                return Response.json(err^, 400)
+            ids.append(s.string_val.copy())
+        var out_pairs = List[String]()
+        self.corpus.bulk_text_by_doc_ids(ids, max_chars, out_pairs)
+        if len(out_pairs) % 2 != 0:
+            var err = JsonValue.from_object()
+            err.set(String("ok"), JsonValue.from_bool(False))
+            err.set(String("error"), JsonValue.from_string(String("internal: bulk kernel returned odd-length pair list")))
+            return Response.json(err^, 500)
+        var res = JsonValue.from_object()
+        var texts = JsonValue.from_object()
+        var k = 0
+        while k + 1 < len(out_pairs):
+            texts.set(out_pairs[k].copy(), JsonValue.from_string(out_pairs[k + 1].copy()))
+            k += 2
+        res.set(String("texts"), texts^)
+        return Response.json(res^, 200)
+
+    # ── /api/mimir/v1/stats ────────────────────────────────────────────────────
+    def handle_mimir_stats_v1(self) raises -> Response:
+        var v = JsonValue.from_object()
+        if self.corpus_loaded:
+            v.set(String("n_docs"), JsonValue.from_int(self.corpus.n()))
+            v.set(String("dim"), JsonValue.from_int(self.corpus.d()))
+            v.set(String("backend"), JsonValue.from_string(self.corpus.backend_name()))
+            v.set(String("bundle"), JsonValue.from_string(String("enterpriserag_v1")))
+        else:
+            v.set(String("n_docs"), JsonValue.from_int(0))
+            v.set(String("dim"), JsonValue.from_int(0))
+            v.set(String("backend"), JsonValue.from_string(String("none")))
+            v.set(String("bundle"), JsonValue.from_string(String("")))
+        return Response.json(v^, 200)
+
     # ── Dispatcher ────────────────────────────────────────────────────────
     def __call__(mut self, req: Request) raises -> Response:
         var t0 = perf_counter_ns()
@@ -319,6 +543,16 @@ struct DemoApp(DispatchHandler, Movable):
             resp = self.render_page(String("about.html"))
         elif req.method == "GET" and req.path == "/security":
             resp = self.render_page(String("security.html"))
+        elif req.method == "GET" and req.path == "/mimir":
+            resp = self.render_page(String("mimir.html"))
+        elif req.method == "GET" and req.path == "/api/mimir/search":
+            resp = self.handle_mimir_search(req)
+        elif req.method == "POST" and req.path == "/api/mimir/v1/vec_search":
+            resp = self.handle_mimir_vec_search(req)
+        elif req.method == "POST" and req.path == "/api/mimir/v1/recall_bulk":
+            resp = self.handle_mimir_recall_bulk(req)
+        elif req.method == "GET" and req.path == "/api/mimir/v1/stats":
+            resp = self.handle_mimir_stats_v1()
         elif req.method == "GET" and req.path == "/health":
             resp = self.handle_health()
         elif req.method == "POST" and req.path == "/api/chat/send":
@@ -355,12 +589,39 @@ def main() raises:
     var store = Queue.local()
     print("[demo] queue backend:", store.backend_name())
 
+    var mimir = MimirIndex(String("mimir_corpus.bin"), String("mimir_corpus_words.txt"), 300)
+    print("[mimir] loaded", mimir.n, "vectors x", mimir.d)
+
+    var corpus = MimirCorpus()
+    var corpus_loaded = False
+    var tq_path = Path(String("enterpriserag_v1.tq"))
+    var ids_path = Path(String("enterpriserag_v1_doc_ids.txt"))
+    var blob_path = Path(String("enterpriserag_v1_texts.blob"))
+    var off_path = Path(String("enterpriserag_v1_text_offsets.bin"))
+    if tq_path.exists() and ids_path.exists() and blob_path.exists() and off_path.exists():
+        try:
+            corpus = MimirCorpus(
+                String("enterpriserag_v1.tq"),
+                String("enterpriserag_v1_doc_ids.txt"),
+                String("enterpriserag_v1_texts.blob"),
+                String("enterpriserag_v1_text_offsets.bin"))
+            corpus_loaded = True
+            print("[corpus] loaded enterpriserag_v1:", corpus.n(),
+                  "docs x", corpus.d(), "backend", corpus.backend_name())
+        except e:
+            print("[corpus] WARNING: failed to load enterpriserag_v1:", e)
+    else:
+        print("[corpus] WARNING: enterpriserag_v1 bundle not found on disk; /api/mimir/v1/* will return 503")
+
     var app_state = DemoApp(
         messages=List[ChatMsg](),
         next_id=1,
         templates=templates^,
         store=store^,
         limiter=RateLimit(),
+        mimir=mimir^,
+        corpus=corpus^,
+        corpus_loaded=corpus_loaded,
     )
 
     var app = App()
