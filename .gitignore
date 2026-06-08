@@ -8,3 +8,14 @@ enterpriserag_v1.bin
 enterpriserag_v1_doc_ids.txt
 enterpriserag_v1_text_offsets.bin
 enterpriserag_v1_texts.blob
+
+# Per-host bundle symlinks for MimirCorpus (paths to the actual .tq + sidecars
+# live outside the repo at /home/adam/nomos_data/mimir_act_bench/ on Prime,
+# similar paths on other hosts). Source-of-truth artifacts not in git.
+enterpriserag_v1.tq
+enterpriserag_v1.tq.R
+enterpriserag_v1_doc_ids.txt
+enterpriserag_v1_texts.blob
+enterpriserag_v1_text_offsets.bin
+mimir_corpus.bin
+mimir_corpus_words.txt
