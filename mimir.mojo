@@ -37,6 +37,14 @@ struct MimirIndex(Copyable, Movable):
     var n: Int
     var d: Int
 
+    def __init__(out self):
+        """Zero-arg sentinel constructor — used when GloVe bundle absent."""
+        self.d = 0
+        self.n = 0
+        self.data = List[UInt8]()
+        self.words = List[String]()
+        self.widx = Dict[String, Int]()
+
     def __init__(out self, bin_path: String, words_path: String, d: Int) raises:
         self.d = d
         self.data = Path(bin_path).read_bytes()
@@ -213,33 +221,97 @@ struct MimirCorpus(Copyable, Movable):
         var norms_ptr = (tq_ptr + norms_off).bitcast[Float32]()
         var codes_ptr = tq_ptr + codes_off
 
+        # Rotation sidecar — the Mojo decoder cannot replicate NumPy's seeded
+        # QR rotation, so the encoder serializes R alongside the .tq as
+        # <tq_path>.R. Layout: magic "TQRT" + version u32 + d u32 + seed u64
+        # + R as float32 row-major (d*d*4 bytes). Without this matrix the
+        # decoded vectors stay in the rotated frame and queries collapse to
+        # the noise floor — see tq_decoder_bug_diagnostic.py.
+        var rot_path = tq_path + String(".R")
+        var rot_bytes = Path(rot_path).read_bytes()
+        var rot_ptr = rot_bytes.unsafe_ptr()
+        var rot_header_sz = 4 + 4 + 4 + 8
+        if len(rot_bytes) < rot_header_sz:
+            raise Error("MimirCorpus: .tq.R rotation sidecar missing or too short — re-encode the corpus with the patched tq_codec.py")
+        if not (
+            rot_bytes[0] == UInt8(0x54)
+            and rot_bytes[1] == UInt8(0x51)
+            and rot_bytes[2] == UInt8(0x52)
+            and rot_bytes[3] == UInt8(0x54)
+        ):
+            raise Error("MimirCorpus: .tq.R bad magic (expected TQRT)")
+        var rot_version = _u32_le(rot_ptr, 4)
+        var rot_d = _u32_le(rot_ptr, 8)
+        if rot_version != 1:
+            raise Error("MimirCorpus: .tq.R unsupported version")
+        if rot_d != cols:
+            raise Error("MimirCorpus: .tq.R dimension mismatch vs .tq cols")
+        var rot_expected = rot_header_sz + cols * cols * 4
+        if len(rot_bytes) < rot_expected:
+            raise Error("MimirCorpus: .tq.R truncated body")
+        var R_ptr = (rot_ptr + rot_header_sz).bitcast[Float32]()
+
         var vec_bytes_total = rows * cols * 4
         self.vecs = List[UInt8]()
         self.vecs.resize(vec_bytes_total, UInt8(0))
         # DO NOT resize self.vecs after this point; vptr would dangle.
         var vptr = self.vecs.unsafe_ptr().bitcast[Float32]()
 
-        var inv_sqrt_d = 1.0 / sqrt(Float32(cols))
+        # Per-row scratch for the rotation step. Sized to one row (d floats).
+        var scratch = List[UInt8]()
+        scratch.resize(cols * 4, UInt8(0))
+        var scratch_ptr = scratch.unsafe_ptr().bitcast[Float32]()
+
         for r in range(rows):
             var row_norm = norms_ptr[r]
-            var scale = row_norm * inv_sqrt_d
             var row_codes_base = codes_ptr + r * half
             var row_out_base = vptr + r * cols
+
+            # Stage 1 — dequant via centroid lookup, INTERLEAVED nibble layout.
+            # Python encoder pack:  byte[b] = codes[2b] | (codes[2b+1] << 4),
+            # so the low nibble holds the EVEN-indexed code and the high nibble
+            # holds the ODD-indexed code. Previous version incorrectly wrote
+            # lo to row[b] and hi to row[b+half] (planar halves) — see
+            # tq_decoder_bug_diagnostic.py.
             for b in range(half):
                 var byte = row_codes_base[b]
                 var lo = Int(byte) & 0x0F
                 var hi = (Int(byte) >> 4) & 0x0F
-                row_out_base[b] = cents_ptr[lo] * scale
-                row_out_base[b + half] = cents_ptr[hi] * scale
+                scratch_ptr[2 * b]     = cents_ptr[lo]
+                scratch_ptr[2 * b + 1] = cents_ptr[hi]
 
+            # Stage 2 — unit-normalize the rotated-frame vector (matches the
+            # Python decompress() step: `rc = rc / ||rc||` before rotating back).
+            var sq: Float32 = 0
+            for j in range(cols):
+                sq += scratch_ptr[j] * scratch_ptr[j]
+            var inv = 1.0 / (sqrt(sq) + 1e-9)
+            for j in range(cols):
+                scratch_ptr[j] *= inv
+
+            # Stage 3 — apply R.T to return to the original frame:
+            #   out[j] = sum_k scratch[k] * R.T[k, j] = sum_k scratch[k] * R[j, k]
+            # Since R is stored row-major, R[j, :] is a contiguous run we can
+            # dot against the scratch vector with the existing SIMD-16 kernel.
+            for j in range(cols):
+                row_out_base[j] = _dot_simd16(scratch_ptr, R_ptr + j * cols, cols)
+
+            # Stage 4 — restore the per-row magnitude.
+            for j in range(cols):
+                row_out_base[j] *= row_norm
+
+        # Stage 5 — L2-normalize each row so downstream cosine search can use
+        # a plain dot product. Final norms are noisy due to 4-bit quantization,
+        # so this also drops the explicit magnitude — that's a deliberate
+        # choice for the cosine-search use case.
         for r in range(rows):
             var base = vptr + r * cols
             var ss: Float32 = 0
             for j in range(cols):
                 ss += base[j] * base[j]
-            var inv = 1.0 / (sqrt(ss) + 1e-9)
+            var inv2 = 1.0 / (sqrt(ss) + 1e-9)
             for j in range(cols):
-                base[j] *= inv
+                base[j] *= inv2
 
         self.n_rows = rows
 

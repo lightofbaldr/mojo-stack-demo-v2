@@ -589,8 +589,15 @@ def main() raises:
     var store = Queue.local()
     print("[demo] queue backend:", store.backend_name())
 
-    var mimir = MimirIndex(String("mimir_corpus.bin"), String("mimir_corpus_words.txt"), 300)
-    print("[mimir] loaded", mimir.n, "vectors x", mimir.d)
+    var mimir = MimirIndex()
+    if Path(String("mimir_corpus.bin")).exists() and Path(String("mimir_corpus_words.txt")).exists():
+        try:
+            mimir = MimirIndex(String("mimir_corpus.bin"), String("mimir_corpus_words.txt"), 300)
+            print("[mimir] loaded", mimir.n, "vectors x", mimir.d)
+        except e:
+            print("[mimir] WARNING: failed to load GloVe:", e)
+    else:
+        print("[mimir] GloVe corpus not present on this host — skipping")
 
     var corpus = MimirCorpus()
     var corpus_loaded = False

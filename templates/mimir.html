@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mímir · Yggdrasil</title>
+<style>
+  :root { --bg:#0d1117; --fg:#e6edf3; --mut:#8b949e; --acc:#58a6ff; --card:#161b22; --line:#30363d; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 -apple-system,Segoe UI,Roboto,sans-serif; }
+  .wrap { max-width:780px; margin:0 auto; padding:48px 20px; }
+  a { color:var(--acc); text-decoration:none; }
+  h1 { font-size:2rem; margin:0 0 4px; }
+  .sub { color:var(--mut); margin:0 0 24px; }
+  .stat { display:flex; gap:18px; flex-wrap:wrap; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin-bottom:22px; }
+  .stat b { color:var(--acc); }
+  .row { display:flex; gap:10px; }
+  input { flex:1; background:var(--card); border:1px solid var(--line); color:var(--fg); border-radius:8px; padding:12px 14px; font-size:1rem; }
+  button { background:var(--acc); color:#0d1117; border:0; border-radius:8px; padding:0 20px; font-weight:600; cursor:pointer; }
+  .res { margin-top:22px; }
+  .hit { display:flex; align-items:center; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); }
+  .word { width:160px; font-weight:600; }
+  .bar { flex:1; height:8px; background:#21262d; border-radius:4px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--acc); }
+  .sc { width:64px; text-align:right; color:var(--mut); font-variant-numeric:tabular-nums; }
+  .note { color:var(--mut); font-size:.85rem; margin-top:28px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p><a href="/">&larr; Yggdrasil</a></p>
+  <h1>Mímir</h1>
+  <p class="sub">Semantic word lookup over TurboQuant-compressed vectors — live, in the Mojo stack.</p>
+
+  <div class="stat">
+    <span>index: <b>1,000,000</b> words &times; 300-d</span>
+    <span>fp32: <b>1,200 MB</b></span>
+    <span>TurboQuant 4-bit: <b>154 MB</b></span>
+    <span>compression: <b>7.8&times;</b></span>
+  </div>
+
+  <div class="row">
+    <input id="q" placeholder="a word — e.g. king, memory, paris, ocean" autofocus>
+    <button id="go">look up</button>
+  </div>
+  <div class="res" id="res"></div>
+  <p class="note">Public GloVe word vectors (Stanford NLP). Nearest neighbors by cosine,
+     served by the Mímir SIMD engine on the Yggdrasil Mojo stack.</p>
+</div>
+<script src="/static/js/mimir.js"></script>
+</body>
+</html>
