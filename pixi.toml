@@ -7,7 +7,7 @@ platforms = ["linux-aarch64", "linux-64"]
 version = "0.2.0"
 
 [tasks]
-build = "mojo build main.mojo -I /home/adam/Projects/mojo-bundle/src -o build/demo"
+build = "mojo build main.mojo -I /home/ubuntu/baldr/src -o build/demo"
 run   = { depends-on = ["build"], cmd = "build/demo" }
 
 [dependencies]
